@@ -8,13 +8,107 @@ jobs:
   move-issue:
     runs-on: ubuntu-latest
     permissions:
-      issues: write
+      issues: read
       contents: read
+
     steps:
       - name: Move issue card to In Progress
-        uses: alex-page/github-project-automation-plus@v0.8.1
+        uses: actions/github-script@v7
         with:
-          project: Assignment Board
-          column: In Progress
-          action: move
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ secrets.GH_PROJECT_TOKEN }}
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const issueNumber = context.issue.number;
+            const projectNumber = 2; // From your project URL: /projects/2
+
+            // 1. Get the project ID
+            const projectQuery = `
+              query($owner: String!, $number: Int!) {
+                user(login: $owner) {
+                  projectV2(number: $number) {
+                    id
+                  }
+                }
+              }
+            `;
+            const projectResult = await github.graphql(projectQuery, {
+              owner: owner,
+              number: projectNumber
+            });
+            const projectId = projectResult.user.projectV2.id;
+
+            // 2. Get the issue's node_id and add it to the project (idempotent)
+            const issueQuery = `
+              query($owner: String!, $repo: String!, $number: Int!) {
+                repository(owner: $owner, name: $repo) {
+                  issue(number: $number) {
+                    id
+                  }
+                }
+              }
+            `;
+            const issueResult = await github.graphql(issueQuery, {
+              owner: owner,
+              repo: repo,
+              number: issueNumber
+            });
+            const contentId = issueResult.repository.issue.id;
+
+            const addMutation = `
+              mutation($projectId: ID!, $contentId: ID!) {
+                addProjectV2ItemById(input: { projectId: $projectId, contentId: $contentId }) {
+                  item { id }
+                }
+              }
+            `;
+            const addResult = await github.graphql(addMutation, {
+              projectId: projectId,
+              contentId: contentId
+            });
+            const itemId = addResult.addProjectV2ItemById.item.id;
+
+            // 3. Find the Status field ID and the "In Progress" option ID
+            const fieldsQuery = `
+              query($projectId: ID!) {
+                node(id: $projectId) {
+                  ... on ProjectV2 {
+                    fields(first: 20) {
+                      nodes {
+                        ... on ProjectV2SingleSelectField {
+                          id
+                          name
+                          options { id name }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            `;
+            const fieldsResult = await github.graphql(fieldsQuery, { projectId: projectId });
+            const fields = fieldsResult.node.fields.nodes;
+            const statusField = fields.find(f => f.name === 'Status');
+            if (!statusField) throw new Error('Status field not found');
+            const inProgressOption = statusField.options.find(o => o.name.toLowerCase() === 'in progress');
+            if (!inProgressOption) throw new Error('In Progress option not found');
+
+            // 4. Update the item's status
+            const updateMutation = `
+              mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
+                updateProjectV2ItemFieldValue(input: {
+                  projectId: $projectId
+                  itemId: $itemId
+                  fieldId: $fieldId
+                  value: { singleSelectOptionId: $optionId }
+                }) {
+                  projectV2Item { id }
+                }
+              }
+            `;
+            await github.graphql(updateMutation, {
+              projectId: projectId,
+              itemId: itemId,
+              fieldId: statusField.id,
+              optionId: inProgressOption.id
+            });

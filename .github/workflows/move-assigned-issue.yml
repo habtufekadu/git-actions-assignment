@@ -7,10 +7,6 @@ on:
 jobs:
   move-issue:
     runs-on: ubuntu-latest
-    permissions:
-      issues: read
-      contents: read
-
     steps:
       - name: Move issue card to In Progress
         uses: actions/github-script@v7
@@ -20,9 +16,8 @@ jobs:
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const issueNumber = context.issue.number;
-            const projectNumber = 2; // From your project URL: /projects/2
+            const projectNumber = 2;
 
-            // 1. Get the project ID
             const projectQuery = `
               query($owner: String!, $number: Int!) {
                 user(login: $owner) {
@@ -38,7 +33,6 @@ jobs:
             });
             const projectId = projectResult.user.projectV2.id;
 
-            // 2. Get the issue's node_id and add it to the project (idempotent)
             const issueQuery = `
               query($owner: String!, $repo: String!, $number: Int!) {
                 repository(owner: $owner, name: $repo) {
@@ -68,7 +62,6 @@ jobs:
             });
             const itemId = addResult.addProjectV2ItemById.item.id;
 
-            // 3. Find the Status field ID and the "In Progress" option ID
             const fieldsQuery = `
               query($projectId: ID!) {
                 node(id: $projectId) {
@@ -93,7 +86,6 @@ jobs:
             const inProgressOption = statusField.options.find(o => o.name.toLowerCase() === 'in progress');
             if (!inProgressOption) throw new Error('In Progress option not found');
 
-            // 4. Update the item's status
             const updateMutation = `
               mutation($projectId: ID!, $itemId: ID!, $fieldId: ID!, $optionId: String!) {
                 updateProjectV2ItemFieldValue(input: {
